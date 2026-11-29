@@ -1,6 +1,7 @@
 """달빛 사주관 '행운 번호 맞춰보기'용 로또 6/45 추첨 결과 파일 만들기.
 
 동행복권 공개 결과(회차별 당첨번호)를 받아 saju/lotto.json 으로 저장해요.
+동행복권은 해외(GitHub 서버) 접속을 막을 때가 있어서, 막히면 공개 미러(smok95/lotto)에서 받아요.
 앱은 이 파일만 읽어서 지난주 행운 번호와 비교해요. 비밀값은 필요 없어요.
 """
 import datetime as dt
@@ -16,6 +17,7 @@ KST = dt.timezone(dt.timedelta(hours=9))
 NOW = dt.datetime.now(KST)
 FIRST = dt.date(2002, 12, 7)  # 1회 추첨일(토)
 API = "https://www.dhlottery.co.kr/common.do"
+MIRROR = "https://smok95.github.io/lotto/results/{no}.json"
 KEEP = 12  # 최근 몇 회차를 남길지
 
 
@@ -29,22 +31,38 @@ def latest_draw(now):
     return (sat - FIRST).days // 7 + 1, sat
 
 
-def get_draw(no, tries=3):
+def fetch_json(url, timeout):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (dalbit-saju lotto check)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def from_official(no):
     q = urllib.parse.urlencode({"method": "getLottoNumber", "drwNo": no})
-    req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": "Mozilla/5.0 (dalbit-saju lotto check)"})
-    last = None
-    for i in range(tries):
+    j = fetch_json(f"{API}?{q}", 8)
+    if j.get("returnValue") != "success":
+        raise RuntimeError(f"결과 없음: {j.get('returnValue')}")
+    nums = sorted(int(j[f"drwtNo{k}"]) for k in range(1, 7))
+    return {"no": int(j["drwNo"]), "date": j["drwNoDate"], "nums": nums, "bonus": int(j["bnusNo"]), "src": "동행복권"}
+
+
+def from_mirror(no):
+    j = fetch_json(MIRROR.format(no=no), 20)
+    nums = sorted(int(x) for x in j["numbers"])
+    if len(nums) != 6:
+        raise RuntimeError("번호 개수가 이상해요")
+    return {"no": int(j["draw_no"]), "date": (FIRST + dt.timedelta(days=7 * (int(j["draw_no"]) - 1))).isoformat(), "nums": nums, "bonus": int(j["bonus_no"]), "src": "smok95 미러"}
+
+
+def get_draw(no):
+    errs = []
+    for f in (from_official, from_mirror, from_mirror):
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                j = json.loads(r.read().decode("utf-8"))
-            if j.get("returnValue") != "success":
-                raise RuntimeError(f"결과 없음: {j.get('returnValue')}")
-            nums = sorted(int(j[f"drwtNo{k}"]) for k in range(1, 7))
-            return {"no": int(j["drwNo"]), "date": j["drwNoDate"], "nums": nums, "bonus": int(j["bnusNo"])}
+            return f(no)
         except Exception as e:  # 추첨 직후엔 아직 결과가 안 올라와 있을 수 있어요
-            last = e
-            time.sleep(4 * (i + 1))
-    raise RuntimeError(f"{no}회 요청 실패: {last}")
+            errs.append(f"{f.__name__}: {e}")
+            time.sleep(3)
+    raise RuntimeError(f"{no}회 요청 실패: " + " / ".join(errs))
 
 
 def main():
