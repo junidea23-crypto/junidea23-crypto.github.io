@@ -1,0 +1,32 @@
+name: 달빛 사주관 로또 결과 파일
+
+on:
+  schedule:
+    - cron: "40 12 * * 6"   # 토 21:40 (한국 시각) — 추첨 직후
+    - cron: "10 23 * * 6"   # 일 08:10 (한국 시각) — 다시 한 번 확인
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dalbit-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 동행복권 당첨번호 받기
+        run: python .github/scripts/dalbit_lotto.py
+      - name: 바뀐 파일 올리기
+        run: |
+          git config user.name "dalbit-lotto-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add saju/lotto.json
+          if git diff --cached --quiet; then echo "바뀐 내용 없음"; else git commit -m "로또 결과 파일 갱신" && git pull --rebase && git push; fi
